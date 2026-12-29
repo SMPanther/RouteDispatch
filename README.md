@@ -1,41 +1,56 @@
 # RouteDispatch
 
-AI Project 8 at UCP. A Python desktop simulator for delivery and ride route optimization.
-This foundation loads a weighted city from SQLite and follows one predefined trip. The UI and Flask API share the same Python city and simulation services.
+UCP AI Project 8 · Delivery and Ride Route Optimization System. A Python desktop app with a schematic city, driver assignment, live traffic and multi-stop planning.
 
-## Windows setup (PowerShell, Python 3.12)
+## Start on Windows
 
-Run these commands from the folder containing main.py. Using the virtual environment's interpreter directly also works when PowerShell script activation is disabled.
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
-.\.venv\Scripts\python.exe seed.py
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe main.py
-```
-
-On macOS or Linux use `python3.12 -m venv .venv`, `cp .env.example .env`, and `.venv/bin/python` in the remaining commands. Opening the desktop window requires a graphical desktop. Codespaces can run the tests and API without displaying the desktop window.
-
-## Try order 1042
-
-Select **Step** to advance one simulated minute. D-03 reaches Campus Gate at 04:00 and Model Town at 10:00. **Run/Pause** controls automatic stepping. **1×** advances one simulated minute per real second. Scroll to zoom, drag to pan and use **Reset** to replay. The map toggle shows city intersections. The routing comparison will display measured results once Aliyan connects it. The starter opens directly into the demo; user accounts arrive with Ryaan's branch.
-
-To inspect the initial demo snapshot, run the seed first, then start the optional Flask API in a second terminal:
+Extract the project into a permanent folder such as C:\VS Code\RouteDispatch-Fresh. Double-click **Start_RouteDispatch.cmd**, or open that folder in VS Code and run:
 
 ```powershell
-.\.venv\Scripts\python.exe -m flask --app app:create_app run
+.\Start_RouteDispatch.cmd
 ```
 
-Open http://127.0.0.1:5000/api/demo . This endpoint always returns the starting fixture. The desktop clock runs in its own process. Running the desktop app does not require starting Flask.
+The launcher uses Python 3.11, installs packages into .venv on the first run and opens the desktop app. The first install needs internet access. The simulation runs locally. The app creates the SQLite city on startup and keeps trips when you reopen it.
 
-## Team handoff
+## Try your first trip
 
-| Member | Owns next | Shared starting point |
+1. Choose **Run the dispatch demo**. The first trip starts at Campus Gate and ends at Model Town. Mint shows the driver's path to pickup. Gold shows the delivery route.
+2. Select **Start simulation** or **Step 1 minute**. On a fresh city the driver picks up at minute 4 and delivers at minute 10.
+3. Select **New trip**, choose a pickup and a drop-off, then **Book trip**. **Add another drop-off** lets you build a multi-stop trip. An available driver is chosen by the shortest road time to pickup.
+4. Use **View route details** for Dijkstra and A* results, search times, stop-order comparison and trip history. **Map options** includes explored intersections, optional driver animation, fit-to-city and offline interactive Plotly export.
+5. Open **Manage** for road traffic, drivers and vehicles, or trip reports. Use a multiplier of 2 to double the travel time of a road. An occupied driver keeps the current edge's travel time and replans at the next intersection. Reports show elapsed order time, actual distance, and busy time as a share of time on shift.
+
+Choose **Book as a customer** to create rides or deliveries and follow your own trips. With an admin running the clock in a second window the customer screen updates automatically.
+
+| Local demo account | Password | Role |
 |---|---|---|
-| Umer | Desktop UI, clock, integration and optional animations | main.py, app/ui/, app/services/simulation.py |
-| Aliyan | Python Dijkstra, A*, nearest-neighbour multi-stop routing, benchmarks and tests | Add app/services/routing.py and multistop.py. Consume City from app/models/city.py. |
-| Ryaan | Extend SQLite schema and seed, auth, vehicles, customers, orders, transactional driver assignment and trip reports | app/models/store.py, seed.py and new app/api/ and app/services/ modules |
+| admin | DispatchDemo8! | Run the city and manage the fleet |
+| customer | CampusDemo8! | Book and track personal trips |
 
-The two-way road weight is 60 × distance_km / speed_kmh × traffic_multiplier. Coordinates are in km; y increases down the map. Preserve existing node IDs and seed behavior as you extend the city. Aliyan's interface is route(city, start, goal, algorithm) returning reachable, node_ids, distance_km, travel_minutes and expanded_ids. Ryaan uses the travel time for pickup assignment. Umer joins the computed pickup and delivery paths at the pickup node and supplies them to Simulation. The fixture is replaced at integration. Each contributor should add their own feature tests and commit from their own GitHub account.
+The two demo buttons sign in to these seeded accounts. **Use another account** opens the username and password form. Passwords are hashed in SQLite.
+
+## Team and code
+
+| Member | Responsibility | Where to start |
+|---|---|---|
+| Umer | Python desktop interface, simulation controls, integration and optional animation | main.py and app/ui |
+| Aliyan | Dijkstra, A*, nearest-neighbour routing and comparison | app/services/routing.py and tests/test_routing.py |
+| Ryaan | SQLite, login, orders, fleet, dispatch, traffic, reports and API | app/models, app/services/dispatch.py, app/api and seed.py |
+
+## Manual setup and tests
+
+```powershell
+py -3.11 -m venv .venv
+$py = ".\.venv\Scripts\python.exe"
+& $py -m pip install -r requirements.txt
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+& $py seed.py
+& $py -m pytest -q
+& $py main.py
+```
+
+On Linux or macOS use python3 -m venv .venv and .venv/bin/python. To start a fresh demo without losing your trips, set ROUTEDISPATCH_DB in .env to a new SQLite filename and reopen the app. Use File > Open Folder in VS Code and select .venv as the Python interpreter if you use its Run button.
+
+## Optional local API
+
+The Flask API uses the same Python services and SQLite database. Start it with python -m flask --app app:create_app run. Use HTTP Basic authentication with a demo account on localhost. GET /api/orders lists visible orders. POST /api/orders accepts {"kind":"Ride","pickup":"2-2","stops":["6-0","4-3"]}. GET /api/orders/1042 shows a trip snapshot. Admins may POST /api/clock with {"minutes":1}, POST /api/traffic with {"from_id":"0-0","to_id":"1-0","multiplier":2}, and GET /api/reports. GET /api/demo returns the original demo fixture.
