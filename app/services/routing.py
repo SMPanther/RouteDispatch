@@ -105,6 +105,7 @@ class Router:
                     expanded=len(result.expanded_ids),
                     microseconds=median(samples),
                     expanded_ids=list(dict.fromkeys(result.expanded_ids)),
+                    node_ids=result.node_ids,
                 )
             )
         return rows

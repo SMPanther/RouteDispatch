@@ -16,10 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui.booking import Booking
-from app.ui.city_map import CityMap
+from app.ui.dispatch_map import DispatchMap
 from app.ui.names import place, status_text
 from app.ui.style import STYLE
-from app.ui.tools import Fleet, Reports, RouteDetails, Traffic
+from app.ui.tools import AddDriver, Fleet, Reports, RouteDetails, Traffic
 from app.ui.widgets import button, label, menu_button
 
 
@@ -30,6 +30,7 @@ class Window(QMainWindow):
         self.city = service.city()
         self.is_admin = service.role == "admin"
         self.order = None
+        self.displayed_order = None
         self.animate = False
         self.explored = None
         self.setWindowTitle("RouteDispatch")
@@ -68,9 +69,28 @@ class Window(QMainWindow):
         map_header = QHBoxLayout()
         map_header.addWidget(label("City map", "heading"))
         map_header.addStretch()
+        if self.is_admin:
+            self.add_driver_button = button("Add driver", self.start_placement)
+            map_header.addWidget(self.add_driver_button)
         map_header.addWidget(self.map_options())
         column.addLayout(map_header)
-        self.map = CityMap(self.city)
+        self.map = DispatchMap(self.city, self.is_admin)
+        self.hint = label(
+            "Click a road to change traffic. Drag a driver to move them.", "muted"
+        )
+        self.hint.setVisible(self.is_admin)
+        column.addWidget(self.hint)
+        self.map.road_clicked.connect(
+            lambda a, b: self.checked(lambda: self.edit_road(a, b))
+        )
+        self.map.location_clicked.connect(
+            lambda node: self.checked(lambda: self.add_at(node))
+        )
+        self.map.driver_dropped.connect(
+            lambda name, node: self.checked(lambda: self.drop_driver(name, node))
+        )
+        self.map.editing_started.connect(self.pause)
+        self.map.placement_cancelled.connect(self.end_placement)
         column.addWidget(self.map, 1)
         column.addWidget(
             label(
@@ -107,6 +127,20 @@ class Window(QMainWindow):
         self.dropoff = label("")
         panel.addWidget(self.dropoff)
         panel.addStretch()
+        panel.addWidget(label("Show route", "muted"))
+        self.route_view = QComboBox()
+        for caption, key in [
+            ("Live driver route", None),
+            ("A* · pickup to drop-offs", "astar"),
+            ("Dijkstra · pickup to drop-offs", "dijkstra"),
+        ]:
+            self.route_view.addItem(caption, key)
+        self.route_view.currentIndexChanged.connect(
+            lambda: self.checked(self.show_selected)
+        )
+        panel.addWidget(self.route_view)
+        self.route_info = label("", "muted")
+        panel.addWidget(self.route_info)
         self.details = button("View route details", lambda: self.tool(RouteDetails))
         panel.addWidget(self.details)
         controls = QHBoxLayout()
@@ -149,6 +183,50 @@ class Window(QMainWindow):
         m.addAction("Export interactive map…", lambda: self.checked(self.export))
         return options
 
+    def start_placement(self):
+        self.pause()
+        if self.map.placing:
+            self.end_placement()
+            return
+        self.map.set_placing(True)
+        self.add_driver_button.setText("Cancel placement")
+        self.hint.setText(
+            "Click the map to choose the new driver's starting intersection. Esc cancels."
+        )
+
+    def end_placement(self):
+        self.map.set_placing(False)
+        self.add_driver_button.setText("Add driver")
+        self.hint.setText("Click a road to change traffic. Drag a driver to move them.")
+
+    def add_at(self, node):
+        self.end_placement()
+        form = AddDriver(self.service, node, self)
+        if form.exec():
+            self.refresh()
+            self.hint.setText(
+                f"Added {form.driver_id} at {place(node)}. Drag the marker to move it."
+            )
+
+    def edit_road(self, a, b):
+        self.pause()
+        form = Traffic(self.service, self.service.city(), self, road=(a, b))
+        if form.exec():
+            self.refresh()
+            self.hint.setText(
+                f"{place(a)} ↔ {place(b)} · {form.factor.value():g}× traffic. Click another road to edit."
+            )
+
+    def drop_driver(self, name, node):
+        try:
+            if node:
+                self.service.reposition_driver(name, node)
+                self.hint.setText(
+                    f"{name} moved to {place(node)}. Any active route has been updated."
+                )
+        finally:
+            self.refresh()
+
     def set_overlay(self, key):
         self.explored = key
         self.checked(self.show_selected)
@@ -162,12 +240,16 @@ class Window(QMainWindow):
             QMessageBox.warning(self, "RouteDispatch", str(exc))
 
     def book(self):
+        if self.map.placing:
+            self.end_placement()
         self.pause()
         dlg = Booking(self.service, self.city, self)
         if dlg.exec():
             self.checked(lambda: self.refresh(dlg.order_id))
 
     def tool(self, kind):
+        if self.map.placing:
+            self.end_placement()
         self.pause()
 
         def open_sheet():
@@ -193,13 +275,15 @@ class Window(QMainWindow):
             self, "Export map", f"trip-{self.order['id']}.html", "HTML (*.html)"
         )
         if path:
-            export_map(self.service.city(), self.order, path)
+            export_map(self.service.city(), self.displayed_order, path)
 
     def pause(self):
         self.timer.stop()
         self.run.setText("Start simulation")
 
     def toggle(self):
+        if self.map.placing:
+            self.end_placement()
         if self.timer.isActive():
             self.pause()
         else:
@@ -207,6 +291,8 @@ class Window(QMainWindow):
             self.run.setText("Pause simulation")
 
     def advance(self):
+        if self.map.placing:
+            self.end_placement()
         self.service.advance()
         self.refresh(stepping=True)
 
@@ -228,8 +314,9 @@ class Window(QMainWindow):
 
     def show_selected(self, stepping=False):
         oid = self.picker.currentData()
+        self.map.set_traffic(self.service.city().roads)
         if oid is None:
-            self.order = None
+            self.order = self.displayed_order = None
             self.state.setText("No trips yet")
             self.headline.setText("Book your first trip")
             self.driver_info.setText(
@@ -238,7 +325,10 @@ class Window(QMainWindow):
             self.pickup.setText("—")
             self.dropoff.setText("—")
             self.details.setEnabled(False)
+            self.route_info.clear()
             self.map.display(None, [], False)
+            if self.is_admin:
+                self.map.set_fleet(self.service.map_drivers(), None)
             return
         o = self.service.snapshot(oid)
         self.order = o
@@ -271,5 +361,17 @@ class Window(QMainWindow):
             ),
             [],
         )
-        self.map.set_traffic(self.service.city().roads)
-        self.map.display(o, expanded, self.animate, stepping)
+        shown = o
+        algorithm = self.route_view.currentData()
+        if algorithm:
+            result = next(r for r in o["comparison"] if r["algorithm"] == algorithm)
+            shown = {**o, "delivery_path": result["node_ids"]}
+            self.route_info.setText(
+                f"{result['minutes']:g} min · {result['expanded']} intersections checked"
+            )
+        else:
+            self.route_info.clear()
+        self.displayed_order = shown
+        self.map.display(shown, expanded, self.animate, stepping)
+        if self.is_admin:
+            self.map.set_fleet(self.service.map_drivers(), o)

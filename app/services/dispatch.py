@@ -253,6 +253,97 @@ class Dispatch:
                 ) from exc
             assign(db, Router(read_city(db)), clock(db))
 
+    def add_driver(self, node, name="", plate=None, online=True):
+        """Assign IDs and an available vehicle inside the same write transaction."""
+        self.admin()
+        with database(self.path, True) as db:
+            city = read_city(db)
+            if node not in city.nodes:
+                raise ValueError("Choose a starting intersection on the map.")
+            drivers = {r[0] for r in db.execute("SELECT name FROM drivers")}
+            name = name.strip()
+            if not name:
+                number = 1
+                while f"D-{number:02d}" in drivers:
+                    number += 1
+                name = f"D-{number:02d}"
+            if name in drivers:
+                raise ValueError(
+                    f"{name} already exists. Choose it under Manage to edit it, or leave the ID blank."
+                )
+            if plate is None:
+                free = db.execute(
+                    "SELECT plate FROM vehicles WHERE plate NOT IN (SELECT plate FROM drivers) ORDER BY plate LIMIT 1"
+                ).fetchone()
+                if free:
+                    plate = free[0]
+                else:
+                    number = 1
+                    while db.execute(
+                        "SELECT 1 FROM vehicles WHERE plate=?", (f"SIM-{number:03d}",)
+                    ).fetchone():
+                        number += 1
+                    plate = f"SIM-{number:03d}"
+                    db.execute(
+                        "INSERT INTO vehicles VALUES (?,?)", (plate, "Dispatch car")
+                    )
+            elif not db.execute(
+                "SELECT 1 FROM vehicles WHERE plate=?", (plate,)
+            ).fetchone():
+                raise ValueError(
+                    "Choose a registered vehicle or use automatic assignment."
+                )
+            if db.execute("SELECT 1 FROM drivers WHERE plate=?", (plate,)).fetchone():
+                raise ValueError(
+                    f"{plate} is already assigned. Choose automatic assignment."
+                )
+            now = clock(db)
+            db.execute(
+                "INSERT INTO drivers(name,node,plate,online,joined) VALUES (?,?,?,?,?)",
+                (name, node, plate, int(online), now),
+            )
+            assign(db, Router(city), now)
+            return name
+
+    def reposition_driver(self, name, node):
+        """Move the marker in simulated space. Mileage records only driven edges."""
+        self.admin()
+        with database(self.path, True) as db:
+            city = read_city(db)
+            if node not in city.nodes:
+                raise ValueError("Drop the driver at a city intersection.")
+            if not db.execute(
+                "UPDATE drivers SET node=? WHERE name=?", (node, name)
+            ).rowcount:
+                raise ValueError("This driver is no longer in the fleet.")
+            active = db.execute(
+                "SELECT id FROM orders WHERE driver=? AND status IN ('assigned','picked_up')",
+                (name,),
+            ).fetchone()
+            now = clock(db)
+            if active:
+                oid = active[0]
+                db.execute(
+                    "UPDATE orders SET next_node=NULL,edge_left=0,edge_total=0 WHERE id=?",
+                    (oid,),
+                )
+                event(db, oid, now, "Repositioned to " + node)
+                settle(db, oid, now)
+            assign(db, Router(city), now)
+
+    def map_drivers(self):
+        self.admin()
+        with database(self.path) as db:
+            return records(
+                db,
+                """SELECT d.name,d.plate,d.online,o.id AS trip_id,
+                    a.x_km + COALESCE((b.x_km-a.x_km)*(1-o.edge_left/o.edge_total),0) AS x,
+                    a.y_km + COALESCE((b.y_km-a.y_km)*(1-o.edge_left/o.edge_total),0) AS y
+                FROM drivers d JOIN nodes a ON a.id=d.node
+                LEFT JOIN orders o ON o.driver=d.name AND o.status IN ('assigned','picked_up')
+                LEFT JOIN nodes b ON b.id=o.next_node ORDER BY d.name""",
+            )
+
     def fleet(self):
         self.admin()
         with database(self.path) as db:
