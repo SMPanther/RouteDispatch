@@ -125,3 +125,39 @@ def test_http_role_checks(teams):
     )
     assert response.status_code == 201
     assert response.json["status"] == "picked_up"
+
+
+def test_auto_driver_creation_and_invalid_duplicate(teams):
+    admin, user = teams
+    with pytest.raises(PermissionError):
+        user.add_driver("1-1")
+    with ThreadPoolExecutor(2) as pool:
+        ids = list(pool.map(lambda _: admin.add_driver("1-1"), range(2)))
+    assert len(set(ids)) == 2
+    drivers, vehicles = admin.fleet()
+    assert len({d["plate"] for d in drivers}) == 4
+    with pytest.raises(ValueError, match="already exists"):
+        admin.add_driver("0-1", ids[0])
+    with pytest.raises(ValueError, match="already assigned"):
+        admin.add_driver("0-1", plate=drivers[0]["plate"])
+    assert admin.fleet() == (drivers, vehicles)
+
+
+def test_reposition_mid_edge_keeps_actual_mileage(teams):
+    admin, user = teams
+    for road in admin.city().roads:
+        if "0-4" in (road.from_id, road.to_id):
+            admin.traffic(road.from_id, road.to_id, 2)
+    admin.advance()
+    before = admin.snapshot(1042)
+    assert before["km"] == 0.5 and before["edge_left"] == 1
+    with pytest.raises(PermissionError):
+        user.reposition_driver("D-03", "6-0")
+    admin.reposition_driver("D-03", "2-2")
+    moved = admin.snapshot(1042)
+    assert moved["status"] == "picked_up" and moved["next_node"] is None
+    assert moved["minute"] == 1 and moved["km"] == before["km"]
+    assert moved["logs"][-2]["event"] == "Repositioned to 2-2"
+    admin.reposition_driver("D-03", "6-0")
+    assert admin.snapshot(1042)["status"] == "delivered"
+    assert admin.reports()["total_km"] == 0.5

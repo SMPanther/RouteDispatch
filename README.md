@@ -20,6 +20,13 @@ The launcher uses Python 3.11, installs packages into .venv on the first run and
 4. Use **View route details** for Dijkstra and A* results, search times, stop-order comparison and trip history. **Map options** includes explored intersections, optional driver animation, fit-to-city and offline interactive Plotly export.
 5. Open **Manage** for road traffic, drivers and vehicles, or trip reports. Use a multiplier of 2 to double the travel time of a road. An occupied driver keeps the current edge's travel time and replans at the next intersection. Reports show elapsed order time, actual distance, and busy time as a share of time on shift.
 
+### Edit the city on the map
+
+- **Traffic:** click any road segment, including one under a highlighted route. Both ends appear by name. Choose Normal, Moderate or Heavy, or set an exact multiplier between 1× and 20×. The editor shows the minutes before and after. Select **Update road** to apply it. Bronze and red roads indicate congestion.
+- **Add a driver:** select **Add driver** above the map, then click their starting location. Select **Add driver here** to generate an ID and use a free vehicle. If all vehicles are assigned, the app registers a simulated car. Enter a custom ID or choose a specific free vehicle if desired.
+- **Move a driver:** drag a car or its label to another location. The preview shows the nearest named intersection. Release to save the new position. The clock pauses for editing. Active trips keep their driver, recalculate their route and record the move in trip history. A manual move adds no simulated driving time or distance. Press **Start simulation** to continue.
+- **Read the routes:** use **Show route** to switch between the live driver route, A* and Dijkstra. The two algorithm previews cover pickup through all drop-offs at current traffic weights. Open **View route details → Route directions** for the named intersections in order. Map options still includes the explored-node overlay and optional driver animation.
+
 Choose **Book as a customer** to create rides or deliveries and follow your own trips. With an admin running the clock in a second window the customer screen updates automatically.
 
 | Local demo account | Password | Role |

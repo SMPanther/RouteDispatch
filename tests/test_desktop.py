@@ -1,6 +1,7 @@
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 from app.services.dispatch import Dispatch
 from app.ui.window import Window
@@ -22,6 +23,8 @@ def desktop(tmp_path):
     app.processEvents()
     yield window
     window.close()
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_guided_trip(desktop):
@@ -97,3 +100,81 @@ def test_offline_interactive_map_export(tmp_path):
     text = out.read_text(encoding="utf8")
     assert "Plotly.newPlot" in text and "Order 1042" in text
     assert '<script src="https' not in text
+
+
+def test_click_road_and_apply_traffic(desktop):
+    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+
+    view = desktop.map
+    a, b = desktop.order["delivery_path"][:2]
+    pos = view.mapFromScene((view.coord(a) + view.coord(b)) / 2)
+    picked = []
+
+    def choose():
+        dlg = QApplication.activeModalWidget()
+        if isinstance(dlg, Traffic):
+            picked.extend([dlg.start.currentData(), dlg.end.currentData()])
+            next(
+                w for w in dlg.findChildren(QPushButton) if w.text() == "Heavy"
+            ).click()
+            dlg.save()
+
+    QTimer.singleShot(20, choose)
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    assert set(picked) == {a, b}
+    assert desktop.service.city().road_between(a, b).traffic_multiplier == 3
+    assert "3×" in desktop.hint.text()
+
+
+def test_map_add_then_drag_new_driver(desktop):
+    from PySide6.QtCore import QPoint, QTimer, Qt
+    from PySide6.QtTest import QTest
+    from app.ui.tools import AddDriver
+
+    desktop.add_driver_button.click()
+    view = desktop.map
+    assert view.placing
+    created = []
+
+    def create():
+        dlg = QApplication.activeModalWidget()
+        if isinstance(dlg, AddDriver):
+            dlg.save()
+            created.append(dlg.driver_id)
+
+    QTimer.singleShot(20, create)
+    QTest.mouseClick(
+        view.viewport(),
+        Qt.MouseButton.LeftButton,
+        pos=view.mapFromScene(view.coord("1-3")),
+    )
+    name = created[0]
+    assert name in view.driver_items
+    assert not view.placing
+    start = view.mapFromScene(view.driver_items[name].pos())
+    end = view.mapFromScene(view.coord("6-0")) + QPoint(-4, 3)
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(view.viewport(), end)
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    driver = next(d for d in desktop.service.fleet()[0] if d["name"] == name)
+    assert driver["node"] == "6-0" and driver["km"] == 0
+
+
+def test_map_drag_active_driver_replans_selected_route(desktop):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    view = desktop.map
+    start = view.mapFromScene(view.car.pos())
+    goal = view.mapFromScene(view.coord("2-2"))
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(view.viewport(), goal)
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=goal)
+    assert desktop.order["status"] == "picked_up"
+    assert desktop.order["eta"] == 6 and desktop.order["km"] == 0
+    desktop.route_view.setCurrentIndex(2)
+    assert "intersections checked" in desktop.route_info.text()
+    for entry in desktop.order["comparison"]:
+        assert entry["node_ids"][0] == "2-2" and entry["node_ids"][-1] == "6-0"

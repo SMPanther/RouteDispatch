@@ -202,10 +202,17 @@ class CityMap(QGraphicsView):
         for road in roads:
             item = self.road_lines[(road.from_id, road.to_id)]
             item.setPen(
-                pen("#9d6258" if road.traffic_multiplier > 1 else "#354352", 10)
+                pen(
+                    "#ed7767"
+                    if road.traffic_multiplier >= 3
+                    else "#b2895b"
+                    if road.traffic_multiplier > 1
+                    else "#354352",
+                    10,
+                )
             )
             item.setToolTip(
-                f"{road.from_id} ↔ {road.to_id} · {road.travel_minutes:g} minutes"
+                f"{place(road.from_id)} ↔ {place(road.to_id)} · {road.traffic_multiplier:g}× traffic · {road.travel_minutes:g} min"
             )
 
     def fit_city(self):

@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QHBoxLayout,
     QLineEdit,
     QPlainTextEdit,
     QTabWidget,
@@ -15,19 +16,26 @@ from app.ui.widgets import Sheet, button, label, locations, table
 
 
 class Traffic(Sheet):
-    def __init__(self, service, city, parent=None):
+    def __init__(self, service, city, parent=None, road=None):
         super().__init__("Road traffic", parent)
         self.service, self.city = service, city
-        self.start = locations(city, "2-2")
+        self.start = locations(city, road[0] if road else "2-2")
         self.end = QComboBox()
         self.factor = QDoubleSpinBox()
         self.factor.setRange(1, 20)
         self.factor.setSingleStep(0.5)
         self.factor.setSuffix(" ×")
         layout = QFormLayout()
+        presets = QHBoxLayout()
+        for title, value in [("Normal", 1), ("Moderate", 1.5), ("Heavy", 3)]:
+            presets.addWidget(button(title, lambda v=value: self.factor.setValue(v)))
         layout.addRow("From", self.start)
         layout.addRow("Connected road to", self.end)
+        layout.addRow("Traffic level", presets)
         layout.addRow("Travel time multiplier", self.factor)
+        self.estimate = label("", "status")
+        layout.addRow(self.estimate)
+        self.factor.valueChanged.connect(self.update_estimate)
         self.layout_box.addLayout(layout)
         self.layout_box.addWidget(
             label(
@@ -40,6 +48,19 @@ class Traffic(Sheet):
         self.start.currentIndexChanged.connect(self.select_start)
         self.end.currentIndexChanged.connect(self.show_weight)
         self.select_start()
+        if road:
+            self.end.setCurrentIndex(self.end.findData(road[1]))
+        self.update_estimate()
+
+    def update_estimate(self):
+        if self.end.currentData():
+            road = self.city.road_between(
+                self.start.currentData(), self.end.currentData()
+            )
+            base = road.travel_minutes / road.traffic_multiplier
+            self.estimate.setText(
+                f"Normal: {base:g} min   →   With this traffic: {base * self.factor.value():g} min"
+            )
 
     def select_start(self):
         a = self.start.currentData()
@@ -59,6 +80,7 @@ class Traffic(Sheet):
                     self.start.currentData(), self.end.currentData()
                 ).traffic_multiplier
             )
+            self.update_estimate()
 
     def save(self):
         try:
@@ -87,6 +109,7 @@ class Fleet(Sheet):
         drivers = tab("Drivers")
         self.driver_list = QComboBox()
         self.name = QLineEdit()
+        self.name.setPlaceholderText("Automatic ID (optional to enter your own)")
         self.vehicle = QComboBox()
         self.location = locations(city, "0-4")
         self.online = QCheckBox("Available for assignments")
@@ -122,8 +145,7 @@ class Fleet(Sheet):
         drivers, vehicles = self.service.fleet()
         self.drivers = {d["name"]: d for d in drivers}
         self.vehicles = {v["plate"]: v for v in vehicles}
-        self.vehicle.clear()
-        self.vehicle.addItems(list(self.vehicles))
+
         for widget, title, items in [
             (self.driver_list, "Add a driver", self.drivers),
             (self.vehicle_list, "Add a vehicle", self.vehicles),
@@ -138,6 +160,13 @@ class Fleet(Sheet):
         row = self.drivers.get(key, {})
         self.name.setText(key or "")
         self.name.setReadOnly(bool(key))
+        self.vehicle.clear()
+        if not row:
+            self.vehicle.addItem("Choose or create a vehicle automatically", None)
+        used = {d["plate"] for d in self.drivers.values() if d["name"] != key}
+        for plate in self.vehicles:
+            if plate not in used:
+                self.vehicle.addItem(plate, plate)
         if row:
             self.vehicle.setCurrentText(row["plate"])
         self.location.setCurrentIndex(self.location.findData(row.get("node", "0-4")))
@@ -159,11 +188,52 @@ class Fleet(Sheet):
 
     def save_driver(self):
         try:
-            self.service.save_driver(
-                self.name.text(),
-                self.location.currentData(),
-                self.vehicle.currentText(),
-                self.online.isChecked(),
+            if self.driver_list.currentData() is None:
+                self.service.add_driver(
+                    self.location.currentData(),
+                    self.name.text(),
+                    self.vehicle.currentData(),
+                    self.online.isChecked(),
+                )
+            else:
+                self.service.save_driver(
+                    self.name.text(),
+                    self.location.currentData(),
+                    self.vehicle.currentData(),
+                    self.online.isChecked(),
+                )
+        except (ValueError, PermissionError, sqlite3.Error) as exc:
+            self.fail(str(exc))
+        else:
+            self.accept()
+
+
+class AddDriver(Sheet):
+    def __init__(self, service, node, parent=None):
+        super().__init__("Add driver", parent)
+        self.service, self.node = service, node
+        self.driver_id = None
+        self.layout_box.addWidget(label(f"Starting location · {place(node)}", "status"))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Leave blank for an automatic ID")
+        self.vehicle = QComboBox()
+        self.vehicle.addItem("Assign a free vehicle or create one", None)
+        drivers, vehicles = service.fleet()
+        used = {d["plate"] for d in drivers}
+        for v in vehicles:
+            if v["plate"] not in used:
+                self.vehicle.addItem(f"{v['model']} · {v['plate']}", v["plate"])
+        form = QFormLayout()
+        form.addRow("Driver ID (optional)", self.name)
+        form.addRow("Vehicle", self.vehicle)
+        self.layout_box.addLayout(form)
+        self.layout_box.addWidget(self.error)
+        self.layout_box.addWidget(button("Add driver here", self.save, True))
+
+    def save(self):
+        try:
+            self.driver_id = self.service.add_driver(
+                self.node, self.name.text(), self.vehicle.currentData()
             )
         except (ValueError, PermissionError, sqlite3.Error) as exc:
             self.fail(str(exc))
@@ -257,10 +327,34 @@ class RouteDetails(Sheet):
             )
         )
         tabs.addTab(page, "Compare routes")
+        paths = QPlainTextEdit()
+        paths.setReadOnly(True)
+
+        def directions(nodes):
+            return "  →  ".join(place(n) for n in nodes)
+
+        segments = []
+        if order["status"] == "assigned":
+            segments.extend(["Driver to pickup", directions(order["pickup_path"]), ""])
+        for result in order["comparison"]:
+            name = "A*" if result["algorithm"] == "astar" else "Dijkstra"
+            segments.extend(
+                [
+                    f"{name} · Pickup through all drop-offs · {result['minutes']:g} min",
+                    directions(result["node_ids"]),
+                    "",
+                ]
+            )
+        paths.setPlainText("\n".join(segments))
+        tabs.addTab(paths, "Route directions")
         history = QPlainTextEdit()
         history.setReadOnly(True)
 
         def description(event):
+            if event.startswith("Repositioned to "):
+                return "Driver moved to " + place(
+                    event.removeprefix("Repositioned to ")
+                )
             if event.startswith("Reached "):
                 return "Reached " + place(event.split(" ", 1)[1])
             return event
