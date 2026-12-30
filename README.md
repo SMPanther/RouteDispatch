@@ -14,7 +14,7 @@ The launcher sets up Python 3.11. Once it has run, use `.\.venv\Scripts\python.e
 
 ## Team workflow
 
-Fork SMPanther/RouteDispatch into your own GitHub account. Fetch the original repository's `team/start` branch and start your feature branch at `upstream/team/start`. When opening a pull request, select SMPanther/RouteDispatch and choose **team/start** as the base. The completed reference app is on main.
+Fork SMPanther/RouteDispatch into your own GitHub account. Fetch the latest `main` from SMPanther/RouteDispatch before starting your feature branch. Aliyan and Ryaan push to their own forks. Umer can push a feature branch to the group repo. For each pull request choose **SMPanther/RouteDispatch → main** as the base. The [completed app](https://github.com/SMPanther/RouteDispatch/tree/reference/complete) is saved on `reference/complete`.
 
 | Merge order | Owner | Feature branch | Work |
 |---|---|---|---|
