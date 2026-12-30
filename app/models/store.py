@@ -34,13 +34,9 @@ def load_city(path):
     if not path.is_file():
         raise ValueError("City database missing. Run python seed.py first.")
     with closing(sqlite3.connect(path)) as db:
-        return read_city(db)
-
-
-def read_city(db):
-    nodes = [Node(*row) for row in db.execute("SELECT id, x_km, y_km FROM nodes ORDER BY id")]
-    roads = [Road(*row) for row in db.execute("""
-        SELECT from_id, to_id, distance_km, speed_kmh, traffic_multiplier
-        FROM edges ORDER BY from_id, to_id
-    """)]
+        nodes = [Node(*row) for row in db.execute("SELECT id, x_km, y_km FROM nodes ORDER BY id")]
+        roads = [Road(*row) for row in db.execute("""
+            SELECT from_id, to_id, distance_km, speed_kmh, traffic_multiplier
+            FROM edges ORDER BY from_id, to_id
+        """)]
     return City({n.id: n for n in nodes}, roads)

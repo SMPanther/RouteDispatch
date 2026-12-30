@@ -1,377 +1,160 @@
-"""Main screen: one trip, one live map and one primary playback action."""
-
-import logging
-import sqlite3
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QActionGroup
-from PySide6.QtWidgets import (
-    QComboBox,
-    QFileDialog,
-    QFrame,
-    QHBoxLayout,
-    QMainWindow,
-    QMessageBox,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QMainWindow, QPushButton, QVBoxLayout, QWidget)
 
-from app.ui.booking import Booking
-from app.ui.dispatch_map import DispatchMap
-from app.ui.names import place, status_text
-from app.ui.style import STYLE
-from app.ui.tools import AddDriver, Fleet, Reports, RouteDetails, Traffic
-from app.ui.widgets import button, label, menu_button
+from app.ui.city_map import CityMap
+
+STYLE = """
+QWidget {background: #101923; color: #e7eef3; font: 14px "Segoe UI", sans-serif;}
+QFrame#panel {background: #17232e; border: 1px solid #30404d; border-radius: 8px;}
+QFrame#panel QLabel, QFrame#panel QCheckBox {background: transparent;}
+QLabel#title {font-size: 26px; font-weight: bold;}
+QLabel#section {font-size: 18px; font-weight: bold;}
+QLabel#muted {color: #9cafba;}
+QLabel#status {color: #75e4b7; font-weight: bold;}
+QPushButton, QComboBox {background: #233240; border: 1px solid #405260; padding: 6px 12px; border-radius: 5px;}
+QPushButton:hover {background: #304454;}
+QPushButton:disabled {color: #82919b; background: #192430;}
+QPushButton#primary {color: #12202a; background: #ffc15b; font-weight: bold;}
+QLabel#active {color: #ffc15b; font-weight: bold;}
+QGraphicsView {border: 0;}
+"""
+
+
+def label(text, style=None):
+    widget = QLabel(text)
+    if style:
+        widget.setObjectName(style)
+    return widget
+
+
+def panel():
+    box = QFrame()
+    box.setObjectName("panel")
+    return box, QVBoxLayout(box)
 
 
 class Window(QMainWindow):
-    def __init__(self, service):
+    def __init__(self, sim):
         super().__init__()
-        self.service = service
-        self.city = service.city()
-        self.is_admin = service.role == "admin"
-        self.order = None
-        self.displayed_order = None
-        self.animate = False
-        self.explored = None
-        self.setWindowTitle("RouteDispatch")
-        self.resize(1140, 680)
+        self.sim = sim
+        self.setWindowTitle("RouteDispatch | Delivery and Ride Route Optimization")
         self.setStyleSheet(STYLE)
-        self.timer = QTimer(self)
-        self.timer.setInterval(1000)
-        self.timer.timeout.connect(lambda: self.checked(self.advance))
+        self.resize(1180, 720)
+        self.setMinimumSize(840, 550)
         root = QWidget()
         self.setCentralWidget(root)
-        page = QVBoxLayout(root)
-        page.setContentsMargins(22, 18, 22, 18)
-        page.setSpacing(15)
+        column = QVBoxLayout(root)
+        column.setContentsMargins(18, 14, 18, 14)
+        column.setSpacing(12)
         header = QHBoxLayout()
-        header.addWidget(label("RouteDispatch", "brand"))
+        header.addWidget(label("RouteDispatch", "title"))
+        header.addSpacing(24)
+        header.addWidget(label("Simulation", "active"))
         header.addStretch()
-        if self.is_admin:
-            self.manage = menu_button(
-                "Manage",
-                [
-                    ("Road traffic", lambda: self.tool(Traffic)),
-                    ("Drivers and vehicles", lambda: self.tool(Fleet)),
-                    ("Trip reports", lambda: self.tool(Reports)),
-                ],
-            )
-            header.addWidget(self.manage)
-        header.addWidget(button("New trip", self.book))
-        page.addLayout(header)
-        main = QHBoxLayout()
-        main.setSpacing(16)
-        page.addLayout(main, 1)
-        left = QFrame()
-        left.setObjectName("card")
-        column = QVBoxLayout(left)
-        column.setContentsMargins(12, 12, 12, 12)
-        map_header = QHBoxLayout()
-        map_header.addWidget(label("City map", "heading"))
-        map_header.addStretch()
-        if self.is_admin:
-            self.add_driver_button = button("Add driver", self.start_placement)
-            map_header.addWidget(self.add_driver_button)
-        map_header.addWidget(self.map_options())
-        column.addLayout(map_header)
-        self.map = DispatchMap(self.city, self.is_admin)
-        self.hint = label(
-            "Click a road to change traffic. Drag a driver to move them.", "muted"
-        )
-        self.hint.setVisible(self.is_admin)
-        column.addWidget(self.hint)
-        self.map.road_clicked.connect(
-            lambda a, b: self.checked(lambda: self.edit_road(a, b))
-        )
-        self.map.location_clicked.connect(
-            lambda node: self.checked(lambda: self.add_at(node))
-        )
-        self.map.driver_dropped.connect(
-            lambda name, node: self.checked(lambda: self.drop_driver(name, node))
-        )
-        self.map.editing_started.connect(self.pause)
-        self.map.placement_cancelled.connect(self.end_placement)
-        column.addWidget(self.map, 1)
-        column.addWidget(
-            label(
-                "Mint line · Driver to pickup       Gold line · Delivery route", "muted"
-            )
-        )
-        main.addWidget(left, 2)
-        card = QFrame()
-        card.setObjectName("card")
-        card.setMinimumWidth(290)
-        card.setMaximumWidth(380)
-        panel = QVBoxLayout(card)
-        panel.setContentsMargins(20, 18, 20, 18)
-        panel.setSpacing(9)
-        main.addWidget(card, 1)
-        self.picker = QComboBox()
-        self.picker.setAccessibleName("Select trip")
-        self.picker.currentIndexChanged.connect(
-            lambda: self.checked(self.show_selected)
-        )
-        panel.addWidget(self.picker)
         self.state = label("", "status")
-        panel.addWidget(self.state)
-        self.headline = label("", "large")
-        panel.addWidget(self.headline)
-        self.driver_info = label("", "muted")
-        panel.addWidget(self.driver_info)
-        panel.addSpacing(12)
-        panel.addWidget(label("PICKUP", "muted"))
-        self.pickup = label("", "heading")
-        panel.addWidget(self.pickup)
-        self.drop_label = label("DROP-OFF", "muted")
-        panel.addWidget(self.drop_label)
-        self.dropoff = label("")
-        panel.addWidget(self.dropoff)
-        panel.addStretch()
-        panel.addWidget(label("Show route", "muted"))
-        self.route_view = QComboBox()
-        for caption, key in [
-            ("Live driver route", None),
-            ("A* · pickup to drop-offs", "astar"),
-            ("Dijkstra · pickup to drop-offs", "dijkstra"),
-        ]:
-            self.route_view.addItem(caption, key)
-        self.route_view.currentIndexChanged.connect(
-            lambda: self.checked(self.show_selected)
-        )
-        panel.addWidget(self.route_view)
-        self.route_info = label("", "muted")
-        panel.addWidget(self.route_info)
-        self.details = button("View route details", lambda: self.tool(RouteDetails))
-        panel.addWidget(self.details)
+        header.addWidget(self.state)
+        column.addLayout(header)
+        middle = QHBoxLayout()
+        column.addLayout(middle, 1)
+        map_box, map_layout = panel()
+        middle.addWidget(map_box, 7)
+        map_header = QHBoxLayout()
+        map_header.addWidget(label("City map", "section"))
+        map_header.addStretch()
+        intersections = QCheckBox("Intersections")
+        intersections.setChecked(True)
+        map_header.addWidget(intersections)
+        map_layout.addLayout(map_header)
+        self.map = CityMap(sim)
+        map_layout.addWidget(self.map, 1)
+        intersections.toggled.connect(self.map.set_intersections)
+        legend = label("Mint   Driver to pickup      /      Amber   Pickup to drop-off", "muted")
+        map_layout.addWidget(legend)
+        sidebar = QVBoxLayout()
+        middle.addLayout(sidebar, 3)
+        info, info_layout = panel()
+        sidebar.addWidget(info)
+        info_layout.addWidget(label("Order #" + sim.trip.order_id, "section"))
+        self.order_status = label("", "active")
+        info_layout.addWidget(self.order_status)
+        rows = QGridLayout()
+        info_layout.addLayout(rows)
+        self.fields = {}
+        for i, name in enumerate(("Pickup", "Drop-off", "Driver", "Pickup ETA", "Delivery ETA")):
+            rows.addWidget(label(name, "muted"), i, 0)
+            self.fields[name] = label("")
+            rows.addWidget(self.fields[name], i, 1)
+        comparison, comp = panel()
+        sidebar.addWidget(comparison)
+        comp.addWidget(label("Algorithm comparison", "section"))
+        comp.addWidget(label("Pickup to drop-off", "muted"))
+        grid = QGridLayout()
+        comp.addLayout(grid)
+        for row, items in enumerate([("Search", "Time", "Explored"), ("Dijkstra", "—", "—"), ("A*", "—", "—")]):
+            for col, item in enumerate(items):
+                grid.addWidget(label(item, "muted" if row == 0 else None), row, col)
+        note = label("Results appear when the routing service is connected.", "muted")
+        note.setWordWrap(True)
+        comp.addWidget(note)
+        sidebar.addStretch()
         controls = QHBoxLayout()
-        page.addLayout(controls)
-        self.run = button("Start simulation", self.toggle, True)
-        self.step = button("Step 1 minute", lambda: self.checked(self.advance))
+        column.addLayout(controls)
+        self.run = QPushButton("Run")
+        self.run.setObjectName("primary")
+        self.step_button = QPushButton("Step")
+        self.reset = QPushButton("Reset")
         self.speed = QComboBox()
-        self.speed.addItems(["1× speed", "2× speed", "4× speed"])
-        self.speed.currentIndexChanged.connect(
-            lambda idx: self.timer.setInterval([1000, 500, 250][idx])
-        )
-        for w in (self.run, self.step, self.speed):
-            w.setVisible(self.is_admin)
-            controls.addWidget(w)
-        controls.addStretch()
-        self.clock = label("", "muted")
+        self.speed.addItems(["1×", "2×", "4×"])
+        self.clock = label("", "section")
+        for widget in (self.run, self.step_button, self.reset, self.speed):
+            controls.addWidget(widget)
+        controls.addSpacing(12)
         controls.addWidget(self.clock)
+        controls.addStretch()
+        controls.addWidget(label("Simulation clock", "muted"))
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.step)
+        self.run.clicked.connect(self.toggle_run)
+        self.step_button.clicked.connect(self.step)
+        self.reset.clicked.connect(self.restart)
+        self.speed.currentIndexChanged.connect(self.set_speed)
+        self.set_speed(0)
         self.refresh()
-        self.observer = QTimer(self)
-        if not self.is_admin:
-            self.observer.timeout.connect(lambda: self.checked(self.refresh))
-            self.observer.start(2000)
 
-    def map_options(self):
-        options = menu_button("Map options", [])
-        m = options.menu()
-        m.addAction("Fit entire city", lambda: self.map.fit_city())
-        animation = m.addAction("Animate driver movement")
-        animation.setCheckable(True)
-        animation.toggled.connect(lambda active: setattr(self, "animate", active))
-        submenu = m.addMenu("Show intersections searched")
-        group = QActionGroup(submenu)
-        group.setExclusive(True)
-        for text, key in [("Off", None), ("Dijkstra", "dijkstra"), ("A*", "astar")]:
-            action = submenu.addAction(text)
-            action.setCheckable(True)
-            action.setChecked(key is None)
-            group.addAction(action)
-            action.triggered.connect(lambda checked, k=key: self.set_overlay(k))
-        m.addAction("Export interactive map…", lambda: self.checked(self.export))
-        return options
+    def set_speed(self, index):
+        self.timer.setInterval([1000, 500, 250][index])
 
-    def start_placement(self):
-        self.pause()
-        if self.map.placing:
-            self.end_placement()
-            return
-        self.map.set_placing(True)
-        self.add_driver_button.setText("Cancel placement")
-        self.hint.setText(
-            "Click the map to choose the new driver's starting intersection. Esc cancels."
-        )
-
-    def end_placement(self):
-        self.map.set_placing(False)
-        self.add_driver_button.setText("Add driver")
-        self.hint.setText("Click a road to change traffic. Drag a driver to move them.")
-
-    def add_at(self, node):
-        self.end_placement()
-        form = AddDriver(self.service, node, self)
-        if form.exec():
-            self.refresh()
-            self.hint.setText(
-                f"Added {form.driver_id} at {place(node)}. Drag the marker to move it."
-            )
-
-    def edit_road(self, a, b):
-        self.pause()
-        form = Traffic(self.service, self.service.city(), self, road=(a, b))
-        if form.exec():
-            self.refresh()
-            self.hint.setText(
-                f"{place(a)} ↔ {place(b)} · {form.factor.value():g}× traffic. Click another road to edit."
-            )
-
-    def drop_driver(self, name, node):
-        try:
-            if node:
-                self.service.reposition_driver(name, node)
-                self.hint.setText(
-                    f"{name} moved to {place(node)}. Any active route has been updated."
-                )
-        finally:
-            self.refresh()
-
-    def set_overlay(self, key):
-        self.explored = key
-        self.checked(self.show_selected)
-
-    def checked(self, action):
-        try:
-            action()
-        except (ValueError, PermissionError, sqlite3.Error, OSError) as exc:
-            self.pause()
-            logging.warning("Desktop action failed: %s", exc)
-            QMessageBox.warning(self, "RouteDispatch", str(exc))
-
-    def book(self):
-        if self.map.placing:
-            self.end_placement()
-        self.pause()
-        dlg = Booking(self.service, self.city, self)
-        if dlg.exec():
-            self.checked(lambda: self.refresh(dlg.order_id))
-
-    def tool(self, kind):
-        if self.map.placing:
-            self.end_placement()
-        self.pause()
-
-        def open_sheet():
-            if kind is RouteDetails:
-                if not self.order:
-                    return
-                dlg = kind(self.order, self)
-            elif kind is Reports:
-                dlg = kind(self.service, self)
-            else:
-                dlg = kind(self.service, self.service.city(), self)
-            dlg.exec()
-            self.refresh()
-
-        self.checked(open_sheet)
-
-    def export(self):
-        from app.ui.export_map import export_map
-
-        if not self.order:
-            raise ValueError("Book a trip first.")
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export map", f"trip-{self.order['id']}.html", "HTML (*.html)"
-        )
-        if path:
-            export_map(self.service.city(), self.displayed_order, path)
-
-    def pause(self):
-        self.timer.stop()
-        self.run.setText("Start simulation")
-
-    def toggle(self):
-        if self.map.placing:
-            self.end_placement()
+    def toggle_run(self):
         if self.timer.isActive():
-            self.pause()
-        else:
+            self.timer.stop()
+        elif self.sim.status != "delivered":
             self.timer.start()
-            self.run.setText("Pause simulation")
+        self.refresh()
 
-    def advance(self):
-        if self.map.placing:
-            self.end_placement()
-        self.service.advance()
-        self.refresh(stepping=True)
+    def step(self):
+        self.sim.advance()
+        if self.sim.status == "delivered":
+            self.timer.stop()
+        self.refresh()
 
-    def refresh(self, selected=None, stepping=False):
-        if selected is None:
-            selected = self.picker.currentData()
-        orders = self.service.orders()
-        self.picker.blockSignals(True)
-        self.picker.clear()
-        for o in orders:
-            self.picker.addItem(f"{o['kind']} #{o['id']}", o["id"])
-        if orders:
-            self.picker.setCurrentIndex(max(0, self.picker.findData(selected)))
-        self.picker.blockSignals(False)
-        self.show_selected(stepping)
-        # The clock may also advance while all drivers are idle (e.g. for utilization).
-        if stepping and orders and all(o["status"] == "delivered" for o in orders):
-            self.pause()
+    def restart(self):
+        self.timer.stop()
+        self.sim.minute = 0
+        self.refresh()
 
-    def show_selected(self, stepping=False):
-        oid = self.picker.currentData()
-        self.map.set_traffic(self.service.city().roads)
-        if oid is None:
-            self.order = self.displayed_order = None
-            self.state.setText("No trips yet")
-            self.headline.setText("Book your first trip")
-            self.driver_info.setText(
-                "Choose New trip to select your pickup and drop-off."
-            )
-            self.pickup.setText("—")
-            self.dropoff.setText("—")
-            self.details.setEnabled(False)
-            self.route_info.clear()
-            self.map.display(None, [], False)
-            if self.is_admin:
-                self.map.set_fleet(self.service.map_drivers(), None)
-            return
-        o = self.service.snapshot(oid)
-        self.order = o
-        self.details.setEnabled(True)
-        self.state.setText(status_text(o))
-        if o["status"] == "delivered":
-            headline = f"{o['completed'] - o['created']:g} min total"
-        elif o["eta"] is None:
-            headline = "Awaiting assignment"
-        else:
-            headline = f"{o['eta']:g} min to arrival"
-        self.headline.setText(headline)
-        driver = (
-            "No available driver yet" if not o["driver"] else f"Driver {o['driver']}"
-        )
-        if o["status"] == "assigned":
-            driver += f" · Pickup in {o['pickup_eta']:g} min"
-        self.driver_info.setText(driver)
-        self.pickup.setText(place(o["pickup"]))
-        self.drop_label.setText(
-            "DROP-OFF" if len(o["planned"]) == 1 else "DROP-OFFS IN VISIT ORDER"
-        )
-        self.dropoff.setText("  →  ".join(place(s) for s in o["planned"]))
-        self.clock.setText(f"Simulation time · {o['minute']:g} min")
-        expanded = next(
-            (
-                r["expanded_ids"]
-                for r in o["comparison"]
-                if r["algorithm"] == self.explored
-            ),
-            [],
-        )
-        shown = o
-        algorithm = self.route_view.currentData()
-        if algorithm:
-            result = next(r for r in o["comparison"] if r["algorithm"] == algorithm)
-            shown = {**o, "delivery_path": result["node_ids"]}
-            self.route_info.setText(
-                f"{result['minutes']:g} min · {result['expanded']} intersections checked"
-            )
-        else:
-            self.route_info.clear()
-        self.displayed_order = shown
-        self.map.display(shown, expanded, self.animate, stepping)
-        if self.is_admin:
-            self.map.set_fleet(self.service.map_drivers(), o)
+    def refresh(self):
+        data = self.sim.snapshot()
+        self.fields["Pickup"].setText(self.sim.trip.pickup_label)
+        self.fields["Drop-off"].setText(self.sim.trip.dropoff_label)
+        self.fields["Driver"].setText(self.sim.trip.driver_id)
+        for field, key in [("Pickup ETA", "pickup_eta_min"), ("Delivery ETA", "delivery_eta_min")]:
+            self.fields[field].setText(f"{data[key]:g} min")
+        self.order_status.setText(self.sim.status.replace("_", " ").title())
+        self.clock.setText(f"{int(self.sim.minute):02d}:00")
+        active, done = self.timer.isActive(), self.sim.status == "delivered"
+        self.run.setText("Pause" if active else "Run")
+        self.run.setEnabled(not done)
+        self.step_button.setEnabled(not done and not active)
+        self.state.setText("Complete" if done else "Running" if active else "Paused")
+        self.map.update_driver()
