@@ -1,41 +1,25 @@
-# RouteDispatch
+# RouteDispatch team starter
 
-AI Project 8 at UCP. A Python desktop simulator for delivery and ride route optimization.
-This foundation loads a weighted city from SQLite and follows one predefined trip. The UI and Flask API share the same Python city and simulation services.
+UCP Artificial Intelligence, Project 8. This branch starts with a working Python desktop map, a weighted SQLite city, a simulation clock and ten tests. The first delivery reaches Campus Gate at minute 4 and Model Town at minute 10.
 
-## Windows setup (PowerShell, Python 3.12)
+## Start on Windows
 
-Run these commands from the folder containing main.py. Using the virtual environment's interpreter directly also works when PowerShell script activation is disabled.
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
-.\.venv\Scripts\python.exe seed.py
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe main.py
-```
-
-On macOS or Linux use `python3.12 -m venv .venv`, `cp .env.example .env`, and `.venv/bin/python` in the remaining commands. Opening the desktop window requires a graphical desktop. Codespaces can run the tests and API without displaying the desktop window.
-
-## Try order 1042
-
-Select **Step** to advance one simulated minute. D-03 reaches Campus Gate at 04:00 and Model Town at 10:00. **Run/Pause** controls automatic stepping. **1×** advances one simulated minute per real second. Scroll to zoom, drag to pan and use **Reset** to replay. The map toggle shows city intersections. The routing comparison will display measured results once Aliyan connects it. The starter opens directly into the demo; user accounts arrive with Ryaan's branch.
-
-To inspect the initial demo snapshot, run the seed first, then start the optional Flask API in a second terminal:
+Extract or clone into a permanent folder. Open the folder in VS Code and run in PowerShell:
 
 ```powershell
-.\.venv\Scripts\python.exe -m flask --app app:create_app run
+.\Start_RouteDispatch.cmd
 ```
 
-Open http://127.0.0.1:5000/api/demo . This endpoint always returns the starting fixture. The desktop clock runs in its own process. Running the desktop app does not require starting Flask.
+The launcher sets up Python 3.11. Once it has run, use `.\.venv\Scripts\python.exe -m pytest -q` to test the starter.
 
-## Team handoff
+## Team workflow
 
-| Member | Owns next | Shared starting point |
-|---|---|---|
-| Umer | Desktop UI, clock, integration and optional animations | main.py, app/ui/, app/services/simulation.py |
-| Aliyan | Python Dijkstra, A*, nearest-neighbour multi-stop routing, benchmarks and tests | Add app/services/routing.py and multistop.py. Consume City from app/models/city.py. |
-| Ryaan | Extend SQLite schema and seed, auth, vehicles, customers, orders, transactional driver assignment and trip reports | app/models/store.py, seed.py and new app/api/ and app/services/ modules |
+Fork SMPanther/RouteDispatch into your own GitHub account. Fetch the original repository's `team/start` branch and start your feature branch at `upstream/team/start`. When opening a pull request, select SMPanther/RouteDispatch and choose **team/start** as the base. The completed reference app is on main.
 
-The two-way road weight is 60 × distance_km / speed_kmh × traffic_multiplier. Coordinates are in km; y increases down the map. Preserve existing node IDs and seed behavior as you extend the city. Aliyan's interface is route(city, start, goal, algorithm) returning reachable, node_ids, distance_km, travel_minutes and expanded_ids. Ryaan uses the travel time for pickup assignment. Umer joins the computed pickup and delivery paths at the pickup node and supplies them to Simulation. The fixture is replaced at integration. Each contributor should add their own feature tests and commit from their own GitHub account.
+| Merge order | Owner | Feature branch | Work |
+|---|---|---|---|
+| 1 | Aliyan | feat/ai-routing | Python Dijkstra and A*, nearest-neighbour multi-stop routing, ordered paths, performance comparisons and tests |
+| 2 | Ryaan | feat/dispatch-data | SQLite, roles, driver and vehicle assignment, traffic, relocation, trip events, API and reports |
+| 3 | Umer | feat/map-desktop | Desktop integration, road picking, adding and dragging drivers, map overlays, route directions, optional animation and offline export |
+
+Aliyan can start immediately. Ryaan bases the dispatch integration on the routing merge. Umer integrates the desktop after both service modules land. The personal handoff ZIPs include the exact files and PowerShell commands for each stage. Review and test changes on your own account. The final submissions and commit history are the team's responsibility.
